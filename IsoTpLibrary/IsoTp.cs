@@ -209,7 +209,9 @@ namespace IsoTpLibrary
             // 防止重入：如果已经在发送连续帧，直接返回
             if (_isSendingConsecutiveFrame)
             {
-                Console.WriteLine($"[ISO-TP] SendConsecutiveFrame: 已在发送连续帧中，防止重入");
+                Console.WriteLine($"[ISO-TP] SendConsecutiveFrame: 已在发送连续帧中，防止重入 (SendOffset={link.SendOffset}, SendSize={link.SendSize}, SendStatus={link.SendStatus})");
+                // 重入时返回INPROGRESS，但不阻止后续调用
+                // 注意：这里不设置_isSendingConsecutiveFrame标志，因为已经为true
                 return IsoTpReturnCode.INPROGRESS;
             }
             
@@ -231,10 +233,39 @@ namespace IsoTpLibrary
                     return IsoTpReturnCode.OK;  // 返回OK表示已完成，但实际没有发送新帧
                 }
                 
-                // 检查发送状态，只有InProgress状态才发送
+                // 检查发送状态
                 if (link.SendStatus != IsoTpSendStatus.InProgress)
                 {
-                    Console.WriteLine($"[ISO-TP] SendConsecutiveFrame: 发送状态不是InProgress，跳过发送，SendStatus={link.SendStatus}");
+                    // 如果状态不是InProgress，检查是否所有数据已发送完成
+                    if (link.SendOffset >= link.SendSize)
+                    {
+                        Console.WriteLine($"[ISO-TP] SendConsecutiveFrame: 所有数据已发送完成，SendStatus={link.SendStatus}, SendOffset={link.SendOffset}, SendSize={link.SendSize}");
+                        return IsoTpReturnCode.OK;
+                    }
+                    else if (link.SendStatus == IsoTpSendStatus.Idle)
+                    {
+                        // 空闲状态，没有进行中的发送
+                        Console.WriteLine($"[ISO-TP] SendConsecutiveFrame: 发送状态为Idle，跳过发送，SendOffset={link.SendOffset}, SendSize={link.SendSize}");
+                        return IsoTpReturnCode.ERROR;
+                    }
+                    else if (link.SendStatus == IsoTpSendStatus.Error)
+                    {
+                        // 错误状态，需要外部处理
+                        Console.WriteLine($"[ISO-TP] SendConsecutiveFrame: 发送状态为Error，跳过发送，SendOffset={link.SendOffset}, SendSize={link.SendSize}");
+                        return IsoTpReturnCode.ERROR;
+                    }
+                    else
+                    {
+                        // 其他未知状态
+                        Console.WriteLine($"[ISO-TP] SendConsecutiveFrame: 未知发送状态，跳过发送，SendStatus={link.SendStatus}, SendOffset={link.SendOffset}, SendSize={link.SendSize}");
+                        return IsoTpReturnCode.ERROR;
+                    }
+                }
+                
+                // 额外检查：确保有有效的数据要发送
+                if (link.SendSize == 0 || link.SendBuffer == null)
+                {
+                    Console.WriteLine($"[ISO-TP] SendConsecutiveFrame: 无效的发送数据，SendSize={link.SendSize}, SendBuffer={link.SendBuffer}");
                     return IsoTpReturnCode.ERROR;
                 }
                 
@@ -248,7 +279,7 @@ namespace IsoTpLibrary
                 if (snToUse == 0)
                 {
                     snToUse = 1;
-                    // 静默修正，不输出日志
+                    Console.WriteLine($"[ISO-TP] SendConsecutiveFrame: SN为0，修正为1");
                 }
                 
                 // 设置连续帧的PCI字节：类型(0x2)在高4位，SN在低4位
@@ -265,6 +296,7 @@ namespace IsoTpLibrary
                 // 如果dataLength为0，说明没有数据需要发送
                 if (dataLength == 0)
                 {
+                    Console.WriteLine($"[ISO-TP] SendConsecutiveFrame: dataLength为0，没有数据需要发送");
                     return IsoTpReturnCode.OK;
                 }
                 
@@ -321,7 +353,13 @@ namespace IsoTpLibrary
                             nextSn = 1;
                         }
                         link.SendSn = nextSn;
+                        Console.WriteLine($"[ISO-TP] SendConsecutiveFrame: 下一帧SN更新为{link.SendSn}");
                     }
+                    Console.WriteLine($"[ISO-TP] SendConsecutiveFrame: 发送成功，SendOffset更新为{link.SendOffset}");
+                }
+                else
+                {
+                    Console.WriteLine($"[ISO-TP] SendConsecutiveFrame: SendCan返回false，发送失败");
                 }
                 
                 return isSend ? IsoTpReturnCode.OK : IsoTpReturnCode.ERROR;
@@ -330,6 +368,7 @@ namespace IsoTpLibrary
             {
                 // 确保标志被重置
                 _isSendingConsecutiveFrame = false;
+                Console.WriteLine($"[ISO-TP] SendConsecutiveFrame: 重置_isSendingConsecutiveFrame标志");
             }
         }
 
@@ -736,21 +775,26 @@ namespace IsoTpLibrary
                     if(condition1 && condition2)
                     {
                         ret = SendConsecutiveFrame();
-                        if(ret == IsoTpReturnCode.OK)
+                        if(ret == IsoTpReturnCode.OK || ret == IsoTpReturnCode.INPROGRESS)
                         {
-                            if(link.SendBsRemain != InvalidBs)
+                            // 发送成功或已在发送中，都是正常情况
+                            // 只有当返回OK时才更新计时器和BS计数，因为INPROGRESS表示已经在处理中
+                            if(ret == IsoTpReturnCode.OK)
                             {
-                                link.SendBsRemain -= 1;
+                                if(link.SendBsRemain != InvalidBs)
+                                {
+                                    link.SendBsRemain -= 1;
+                                }
+                                link.SendTimerBs = isotp_user_get_ms() + IsoTpConfig.DefaultResponseTimeout;
+                                link.SendTimerSt = isotp_user_get_ms() + link.SendStMin;
                             }
-                            link.SendTimerBs = isotp_user_get_ms() + IsoTpConfig.DefaultResponseTimeout;
-                            link.SendTimerSt = isotp_user_get_ms() + link.SendStMin;
-                            
                             // 注意：SendConsecutiveFrame内部会处理状态重置
                             // 这里不再重复重置状态
                         }
                         else
                         {
                             link.SendStatus = IsoTpSendStatus.Error;
+                            Console.WriteLine($"[ISO-TP] Poll: SendConsecutiveFrame返回错误，设置Error状态, ret={ret}");
                         }
                     }
                     
@@ -834,85 +878,50 @@ namespace IsoTpLibrary
 
         private void TrySendConsecutiveFrameImmediately()
         {
+            Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: 开始, SendStatus={link.SendStatus}, SendOffset={link.SendOffset}, SendSize={link.SendSize}, SendBsRemain={link.SendBsRemain}, SendStMin={link.SendStMin}, SendTimerBs={link.SendTimerBs}, SendTimerSt={link.SendTimerSt}");
+            
             if(link.SendStatus != IsoTpSendStatus.InProgress)
             {
+                Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: 发送状态不是InProgress，跳过, SendStatus={link.SendStatus}");
                 return;
             }
             
-            // 最多尝试发送10次，防止无限循环
-            int maxAttempts = 10;
-            int attempts = 0;
+            // 检查发送条件
+            bool condition1 = (link.SendBsRemain == InvalidBs || link.SendBsRemain > 0);
+            bool condition2 = (link.SendStMin == 0 || (0 != link.SendStMin && IsoTpTimeAfter(isotp_user_get_ms(), link.SendTimerSt)));
             
-            while (attempts < maxAttempts)
+            if(!condition1 || !condition2)
             {
-                attempts++;
-                
-                bool condition1 = (link.SendBsRemain == InvalidBs || link.SendBsRemain > 0);
-                bool condition2 = (link.SendStMin == 0 || (0 != link.SendStMin && IsoTpTimeAfter(isotp_user_get_ms(), link.SendTimerSt)));
-                
-                if(!condition1 || !condition2)
-                {
-                    if (attempts == 1)  // 只在第一次尝试时输出条件不满足的日志
-                    {
-                        Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: 发送条件不满足, condition1={condition1}, condition2={condition2}, SendBsRemain={link.SendBsRemain}, SendStMin={link.SendStMin}");
-                    }
-                    break;
-                }
-                
-                Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: 尝试发送连续帧(尝试{attempts}), SendOffset={link.SendOffset}, SendSize={link.SendSize}, SendBsRemain={link.SendBsRemain}");
-                var ret = SendConsecutiveFrame();
-                if(ret == IsoTpReturnCode.OK)
-                {
-                    if(link.SendBsRemain != InvalidBs && link.SendBsRemain > 0)
-                    {
-                        link.SendBsRemain -= 1;
-                        Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: 发送成功, SendBsRemain减少到{link.SendBsRemain}");
-                    }
-                    link.SendTimerBs = isotp_user_get_ms() + IsoTpConfig.DefaultResponseTimeout;
-                    link.SendTimerSt = isotp_user_get_ms() + link.SendStMin;
-                    
-                    // 检查是否已发送完所有数据
-                    if(link.SendOffset >= link.SendSize)
-                    {
-                        Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: 所有数据已发送，重置状态");
-                        // 传输完成，完全重置发送状态和计时器
-                        link.SendStatus = IsoTpSendStatus.Idle;
-                        link.SendSize = 0;
-                        link.SendOffset = 0;
-                        link.SendSn = 0;  // 重置SN
-                        link.SendBsRemain = 0;
-                        link.SendStMin = 0;
-                        link.SendWtfCount = 0;
-                        link.SendTimerSt = 0;  // 重置ST计时器
-                        link.SendTimerBs = 0;  // 重置BS计时器
-                        break;  // 所有数据发送完成，退出循环
-                    }
-                    else
-                    {
-                        // 还有数据需要发送，继续循环尝试发送下一帧
-                        Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: 还有数据需要发送，继续尝试下一帧, SendOffset={link.SendOffset}, SendSize={link.SendSize}");
-                        // 继续循环，尝试发送下一帧
-                    }
-                }
-                else if (ret == IsoTpReturnCode.INPROGRESS)
-                {
-                    // 已经在发送中，这是正常的重入情况
-                    // 不更新计时器，因为实际的发送操作会处理
-                    Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: 已在发送中，正常重入，等待下一次轮询");
-                    break;  // 正在发送中，退出循环等待下一次轮询
-                }
-                else
-                {
-                    link.SendStatus = IsoTpSendStatus.Error;
-                    Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: 发送失败，状态设为Error, ret={ret}");
-                    break;  // 发送失败，退出循环
-                }
+                Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: 发送条件不满足, condition1={condition1}, condition2={condition2}");
+                return;
             }
             
-            if (attempts >= maxAttempts)
+            Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: 满足发送条件，调用SendConsecutiveFrame, SendOffset={link.SendOffset}, SendSize={link.SendSize}, SendSn={link.SendSn}");
+            var ret = SendConsecutiveFrame();
+            Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: SendConsecutiveFrame返回: {ret}, SendStatus={link.SendStatus}");
+            
+            if(ret == IsoTpReturnCode.OK || ret == IsoTpReturnCode.INPROGRESS)
             {
-                Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: 达到最大尝试次数({maxAttempts})，停止发送");
+                // 发送成功或已在发送中，都是正常情况
+                // 更新计时器，因为发送操作已经发生（或正在发生）
+                link.SendTimerBs = isotp_user_get_ms() + IsoTpConfig.DefaultResponseTimeout;
+                link.SendTimerSt = isotp_user_get_ms() + link.SendStMin;
+                
+                // 如果返回OK，减少BS计数（INPROGRESS表示已经在处理中，BS计数可能已经被减少）
+                if(ret == IsoTpReturnCode.OK && link.SendBsRemain != InvalidBs && link.SendBsRemain > 0)
+                {
+                    link.SendBsRemain -= 1;
+                }
+                
+                Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: 操作成功，计时器已更新, SendBsRemain={link.SendBsRemain}");
             }
+            else
+            {
+                Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: 发送失败, ret={ret}");
+                // 不设置Error状态，让Poll()方法处理
+            }
+            
+            Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: 结束, SendStatus={link.SendStatus}, SendOffset={link.SendOffset}");
         }
     }
 
