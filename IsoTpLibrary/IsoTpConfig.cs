@@ -9,13 +9,13 @@ namespace IsoTpLibrary
     public static class IsoTpConfig
     {
         // Max number of messages the receiver can receive at one time
-        //public const int DefaultBlockSize = 8;
-        public const int DefaultBlockSize = 0;
+        // ISO-TP标准：BS=0表示无限制，接收方可以连续接收帧而不需要发送流控帧
+        // 但为了更好的流控，设置为8（一个典型的块大小）
+        public const int DefaultBlockSize = 8;  // 8个连续帧后需要发送流控帧
 
         // The STmin parameter value specifies the minimum time gap allowed between
         // the transmission of consecutive frame network protocol data units
-        //public const int DefaultStMin = 14;
-        public const int DefaultStMin = 0;
+        public const int DefaultStMin = 0;  // 0ms between consecutive frames (ISO-TP标准)
 
         // This parameter indicates how many FC N_PDU WTs can be transmitted by the
         // receiver in a row.
@@ -23,7 +23,7 @@ namespace IsoTpLibrary
 
         // Default timeout to use when waiting for a response during a
         // multi-frame send or receive.
-        public const int DefaultResponseTimeout = 100;
+        public const int DefaultResponseTimeout = 5000;  // 增加到5000ms，避免过早超时
 
         // Determines if by default, padding is added to ISO-TP message frames.
         public const bool FramePadding = true; // Set to true or false based on your requirement

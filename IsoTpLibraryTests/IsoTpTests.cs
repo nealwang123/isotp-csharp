@@ -12,11 +12,19 @@ namespace IsoTpLibrary.Tests
     public class IsoTpTests
     {
         IsoTp isoTp;
+        private static bool mockSendCan(uint arbitrationId, uint channel, byte[] payload)
+        {
+            // Mock implementation - always return true for testing
+            Console.WriteLine($"Mock SendCan: arbitrationId={arbitrationId:X}, channel={channel}, payload={BitConverter.ToString(payload)}");
+            return true;
+        }
+        
         public IsoTpTests()
         {
             byte[] sendbuf = new byte[255];
             byte[] receivebuf = new byte[255];
             isoTp = new IsoTp();
+            isoTp.SendCan = mockSendCan; // Set the mock SendCan delegate
             isoTp.InitLink(0x710, sendbuf, 255, receivebuf, 255);
         }
 
@@ -83,9 +91,10 @@ namespace IsoTpLibrary.Tests
         public void IsoTpSendFlowControlTest()
         {
             IsoTp isoTp = new IsoTp();
+            isoTp.SendCan = mockSendCan; // Set the mock SendCan delegate
             isoTp.link.SendArbitrationId = 0x1835461D;
             isoTp.link.ReceiveBsCount = 1;
-            isoTp.SendFlowControl((byte)IsoTpPCIFlowStatus.CONTINUE, isoTp.link.ReceiveBsCount, IsoTpConfig.DefaultResponseTimeout);
+            isoTp.SendFlowControl((byte)IsoTpPCIFlowStatus.CONTINUE, isoTp.link.ReceiveBsCount, IsoTpConfig.DefaultStMin);
         }
         //[TestMethod()]
         //public void IsoTpSendFlowControlNoPaddingTest()
@@ -100,6 +109,7 @@ namespace IsoTpLibrary.Tests
         public void IsoTpSendSingleFrameTest()
         {
             IsoTp isoTp = new IsoTp();
+            isoTp.SendCan = mockSendCan; // Set the mock SendCan delegate
             isoTp.link.SendBuffer = new byte[7] { 1, 2, 3, 4, 5, 6, 7 };
             isoTp.link.SendSize = 7;
             isoTp.SendSingleFrame(0x1835461D);
@@ -109,6 +119,7 @@ namespace IsoTpLibrary.Tests
         public void IsoTpSendFirstFrameTest()
         {
             IsoTp isoTp = new IsoTp();
+            isoTp.SendCan = mockSendCan; // Set the mock SendCan delegate
             isoTp.link.SendBuffer = new byte[7] { 1, 2, 3, 4, 5, 6, 7 };
             isoTp.link.SendSize = 257;
             isoTp.SendFirstFrame(0x1835461D);
