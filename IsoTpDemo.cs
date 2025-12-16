@@ -8,13 +8,33 @@ using IsoTpLibrary;
 
 namespace IsoTpDemo
 {
+    // 全局变量容器（静态类，无法实例化）
+    public static class GlobalVariables
+    {
+        // 公共静态字段（全局可读写）
+        public static string AppName = "我的应用";
+        
+        // 私有静态字段（仅类内可写，外部通过属性访问）
+        private static int _userCount = 0;
+        
+        // 静态只读字段（仅初始化时赋值，全局只读）
+        public static readonly string Version = "1.0.0";
+        
+        // 常量（编译期确定，全局只读，性能更高）
+        public const double Pi = 3.1415926;
+        public static bool enableECUDebug = false;
+    }
     /// <summary>
     /// 模拟CAN总线，用于在ECU和诊断仪之间传递消息
     /// </summary>
     public class SimulatedCanBus
     {
         private Dictionary<uint, List<Action<uint, byte[], byte>>> subscribers = new Dictionary<uint, List<Action<uint, byte[], byte>>>();
-
+        private string GetTimestamp()
+        {
+            // 返回当前时间的毫秒级时间戳：HH:mm:ss.fff
+            return DateTime.Now.ToString("HH:mm:ss.fff");
+        }
         /// <summary>
         /// 订阅CAN消息
         /// </summary>
@@ -37,7 +57,7 @@ namespace IsoTpDemo
         /// <param name="len">数据长度</param>
         public void Send(uint canId, byte[] data, byte len)
         {
-            Console.WriteLine($"[CAN总线] 发送消息: ID=0x{canId:X}, 数据={BitConverter.ToString(data, 0, len)}, 长度={len}");
+            Console.WriteLine($"[CAN总线] [{GetTimestamp()}] 发送消息: ID=0x{canId:X}, 数据={BitConverter.ToString(data, 0, len)}, 长度={len}");
 
             // 通知所有订阅者
             if (subscribers.ContainsKey(canId))
@@ -68,7 +88,8 @@ namespace IsoTpDemo
         private SimulatedCanBus canBus;
         private uint ecuCanId = 0x7E0;      // ECU接收ID
         private uint testerCanId = 0x7E8;   // ECU发送ID（诊断仪接收）
-
+        
+        
         public EcuNode(SimulatedCanBus bus)
         {
             canBus = bus;
@@ -101,6 +122,7 @@ namespace IsoTpDemo
             // 只处理ECU的CAN ID
             if (canId == ecuCanId)
             {
+                if(GlobalVariables.enableECUDebug)
                 Console.WriteLine($"[ECU] 收到CAN消息，ID=0x{canId:X}，数据={BitConverter.ToString(data, 0, len)}，长度={len}");
                 
                 // 打印帧类型信息以便调试
@@ -111,11 +133,13 @@ namespace IsoTpDemo
                     if (pciType <= 3)
                     {
                         string[] typeNames = new string[] { "单帧", "首帧", "连续帧", "流控帧" };
+                        if(GlobalVariables.enableECUDebug)
                         Console.WriteLine($"[ECU] 收到{typeNames[pciType]} (PCI字节: 0x{pciByte:X2})");
                     }
                 }
                 
                 // 调用OnCanMessage之前先检查当前状态
+                if(GlobalVariables.enableECUDebug)
                 Console.WriteLine($"[ECU] 调用OnCanMessage前状态：ReceiveStatus={isotp.link.ReceiveStatus}, SendStatus={isotp.link.SendStatus}, ReceiveOffset={isotp.link.ReceiveOffset}, ReceiveSize={isotp.link.ReceiveSize}");
                 
                 // 保存接收状态，用于判断是否开始新的接收
@@ -127,12 +151,14 @@ namespace IsoTpDemo
                 isotp.Poll();
                 
                 // 调用OnCanMessage之后检查状态
+                if(GlobalVariables.enableECUDebug)
                 Console.WriteLine($"[ECU] 调用OnCanMessage后状态：ReceiveStatus={isotp.link.ReceiveStatus}, SendStatus={isotp.link.SendStatus}, ReceiveOffset={isotp.link.ReceiveOffset}, ReceiveSize={isotp.link.ReceiveSize}");
                 
                 // 只在接收状态变为Full时才处理接收到的完整消息
                 // 避免在诊断仪还在发送连续帧时就开始处理请求
                 if (prevReceiveStatus != IsoTpReceiveStatus.Full && isotp.link.ReceiveStatus == IsoTpReceiveStatus.Full)
                 {
+                    if(GlobalVariables.enableECUDebug)
                     Console.WriteLine($"[ECU] 检测到接收状态变为Full，开始处理完整消息");
                     
                     // 处理ISO-TP接收（在Poll之后，确保所有数据已接收完成）
@@ -142,11 +168,13 @@ namespace IsoTpDemo
                     
                     if (result == IsoTpReturnCode.OK && outSize > 0)
                     {
+                        if(GlobalVariables.enableECUDebug)
                         Console.WriteLine($"[ECU] 收到ISO-TP完整消息，长度={outSize}，内容={BitConverter.ToString(receivedData, 0, outSize)}");
                         ProcessDiagnosticRequest(receivedData, outSize);
                     }
                     else if (result != IsoTpReturnCode.NO_DATA)
                     {
+                        if(GlobalVariables.enableECUDebug)
                         Console.WriteLine($"[ECU] Receive返回: {result}");
                     }
                 }
@@ -160,6 +188,7 @@ namespace IsoTpDemo
                     
                     if (result == IsoTpReturnCode.OK && outSize > 0)
                     {
+                        if(GlobalVariables.enableECUDebug)
                         Console.WriteLine($"[ECU] 收到之前未处理的完整消息，长度={outSize}");
                         ProcessDiagnosticRequest(receivedData, outSize);
                     }
@@ -167,6 +196,7 @@ namespace IsoTpDemo
                 else
                 {
                     // 接收还未完成，不处理
+                    if(GlobalVariables.enableECUDebug)
                     Console.WriteLine($"[ECU] 接收未完成，继续等待");
                 }
             }
@@ -180,6 +210,7 @@ namespace IsoTpDemo
             // 处理2E服务（Write Data By Identifier）多帧发送
             if (length > 7)  // 长请求，触发多帧传输
             {
+                if(GlobalVariables.enableECUDebug)
                 Console.WriteLine($"[ECU] 处理长请求（2E服务），长度={length}, 数据={BitConverter.ToString(request, 0, Math.Min((int)length, 16))}...");
                 
                 // 检查是否是2E服务（0x2E）
@@ -190,7 +221,7 @@ namespace IsoTpDemo
                     {
                         dataId = (ushort)((request[1] << 8) | request[2]);
                     }
-                    
+                    if(GlobalVariables.enableECUDebug)
                     Console.WriteLine($"[ECU] 处理2E服务请求：数据标识符0x{dataId:X4}");
                     
                     // 2E服务的正响应是单帧：0x6E
@@ -200,16 +231,21 @@ namespace IsoTpDemo
                     response[0] = 0x6E;  // 肯定响应：0x2E + 0x40
                     response[1] = request[1];  // 数据标识符高位
                     response[2] = request[2];  // 数据标识符低位
+                    if (GlobalVariables.enableECUDebug)
+                    {
+                        Console.WriteLine($"[ECU] 发送2E服务单帧正响应：{BitConverter.ToString(response)}");
+                        Console.WriteLine($"[ECU] 注意：这是单帧响应，不需要流控帧和连续帧");
+                    }
                     
-                    Console.WriteLine($"[ECU] 发送2E服务单帧正响应：{BitConverter.ToString(response)}");
-                    Console.WriteLine($"[ECU] 注意：这是单帧响应，不需要流控帧和连续帧");
                     
                     // 通过ISO-TP发送响应（单帧）
                     var sendResult = isotp.Send(response, (ushort)response.Length);
+                    if (GlobalVariables.enableECUDebug)
                     Console.WriteLine($"[ECU] 发送响应结果：{sendResult}");
                 }
                 else
                 {
+                    if (GlobalVariables.enableECUDebug)
                     Console.WriteLine($"[ECU] 非2E服务的长请求：服务ID 0x{request[0]:X2}");
                     
                     // 对于其他服务，发送否定响应
@@ -224,6 +260,7 @@ namespace IsoTpDemo
             else if (length >= 3 && request[0] == 0x22)  // 22服务 - 读取数据标识符
             {
                 ushort dataId = (ushort)((request[1] << 8) | request[2]);
+                if (GlobalVariables.enableECUDebug)
                 Console.WriteLine($"[ECU] 处理诊断请求：服务0x{request[0]:X2}，数据标识符0x{dataId:X4}");
                 
                 // 构造响应：肯定响应 + 服务ID + 数据标识符 + 数据值
@@ -234,7 +271,7 @@ namespace IsoTpDemo
                 response[3] = 0x12;  // 数据值高位
                 response[4] = 0x34;  // 数据值低位
                 response[5] = 0x56;  // 额外数据
-                
+                if (GlobalVariables.enableECUDebug)
                 Console.WriteLine($"[ECU] 发送诊断响应：{BitConverter.ToString(response)}");
                 
                 // 通过ISO-TP发送响应
@@ -242,18 +279,20 @@ namespace IsoTpDemo
             }
             else if (length >= 2 && request[0] == 0x10)  // 诊断会话控制
             {
+                if (GlobalVariables.enableECUDebug)
                 Console.WriteLine($"[ECU] 处理诊断会话控制请求：子功能0x{request[1]:X2}");
                 
                 byte[] response = new byte[3];
                 response[0] = 0x50;  // 肯定响应：0x10 + 0x40
                 response[1] = request[1];  // 子功能
                 response[2] = 0x32;  // 当前会话参数
-                
+                if (GlobalVariables.enableECUDebug)
                 Console.WriteLine($"[ECU] 发送诊断会话响应：{BitConverter.ToString(response)}");
                 isotp.Send(response, (ushort)response.Length);
             }
             else
             {
+                if (GlobalVariables.enableECUDebug)
                 Console.WriteLine($"[ECU] 未知诊断请求：{BitConverter.ToString(request, 0, length)}");
                 
                 // 发送否定响应
@@ -271,6 +310,7 @@ namespace IsoTpDemo
         /// </summary>
         public void Run()
         {
+            if (GlobalVariables.enableECUDebug)
             Console.WriteLine("[ECU] ECU节点正在运行...");
             while (!_stopRequested)
             {
@@ -522,6 +562,7 @@ namespace IsoTpDemo
                 }
                 catch (ThreadInterruptedException)
                 {
+                    if (GlobalVariables.enableECUDebug)
                     Console.WriteLine("[ECU] ECU线程被中断");
                 }
             });
@@ -593,6 +634,7 @@ namespace IsoTpDemo
             // 如果线程仍然在运行，再中断它们
             if (ecuThread.IsAlive)
             {
+                if (GlobalVariables.enableECUDebug)
                 Console.WriteLine("[ECU] ECU线程仍在运行，正在中断...");
                 ecuThread.Interrupt();
                 ecuThread.Join(500);

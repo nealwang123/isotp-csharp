@@ -19,6 +19,12 @@ namespace IsoTpLibrary
         /// ZLG Can Channel Index
         /// </summary>
         public uint Channel { get; set; } = 0;
+        
+        private string GetTimestamp()
+        {
+            // 返回当前时间的毫秒级时间戳：HH:mm:ss.fff
+            return DateTime.Now.ToString("HH:mm:ss.fff");
+        }
 
 
         private bool IsoTpTimeAfter(uint a, uint b)
@@ -93,6 +99,8 @@ namespace IsoTpLibrary
         //public bool FramePadding { get; set; } = true;
         public IsoTpReturnCode SendFlowControl(IsoTpPCIFlowStatus flow_status, byte block_size, byte st_min_ms)
         {
+            // 发送流控帧到接收ID
+            Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] 发送流控帧");
             return SendFlowControlToId(link.ReceiveArbitrationId, flow_status, block_size, st_min_ms);
         }
         
@@ -181,8 +189,8 @@ namespace IsoTpLibrary
             Array.Copy(link.SendBuffer, link.SendOffset, firstFrame.Data, 0, firstFrame.Data.Length);
             data.Elems = StructMapping.StructToBytes(firstFrame);
             
-            Console.WriteLine($"[ISO-TP] 发送首帧: ID=0x{id:X}, 长度={link.SendSize}, 序号=FF, 数据={BitConverter.ToString(data.Elems, 0, 8)}");
-            Console.WriteLine($"[ISO-TP] DEBUG: 首帧拷贝SendBuffer[{link.SendOffset}-{link.SendOffset + firstFrame.Data.Length - 1}]: {BitConverter.ToString(link.SendBuffer, link.SendOffset, firstFrame.Data.Length)}");
+                Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] 发送首帧: ID=0x{id:X}, 长度={link.SendSize}, 序号=FF, 数据={BitConverter.ToString(data.Elems, 0, 8)}");
+                //Console.WriteLine($"[{GetTimestamp()}] [ISO-TP] DEBUG: 首帧拷贝SendBuffer[{link.SendOffset}-{link.SendOffset + firstFrame.Data.Length - 1}]: {BitConverter.ToString(link.SendBuffer, link.SendOffset, firstFrame.Data.Length)}");
             
             // 发送前更新状态，为连续帧做准备
             link.SendOffset += (ushort)firstFrame.Data.Length;
@@ -192,11 +200,11 @@ namespace IsoTpLibrary
 
             if (isSend == true)
             {
-                Console.WriteLine($"[ISO-TP] 首帧发送成功，SendOffset更新为{link.SendOffset}，下一连续帧序号=1");
+                Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] 首帧发送成功，SendOffset更新为{link.SendOffset}，下一连续帧序号=1");
             }
             else
             {
-                Console.WriteLine($"[ISO-TP] 首帧发送失败，回滚状态");
+                Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] 首帧发送失败，回滚状态");
                 // 发送失败，回滚状态
                 link.SendOffset = originalSendOffset;
                 link.SendSn = originalSendSn;
@@ -209,7 +217,7 @@ namespace IsoTpLibrary
             // 防止重入：如果已经在发送连续帧，直接返回
             if (_isSendingConsecutiveFrame)
             {
-                Console.WriteLine($"[ISO-TP] SendConsecutiveFrame: 已在发送连续帧中，防止重入 (SendOffset={link.SendOffset}, SendSize={link.SendSize}, SendStatus={link.SendStatus})");
+                Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] SendConsecutiveFrame: 已在发送连续帧中，防止重入 (SendOffset={link.SendOffset}, SendSize={link.SendSize}, SendStatus={link.SendStatus})");
                 // 重入时返回INPROGRESS，但不阻止后续调用
                 // 注意：这里不设置_isSendingConsecutiveFrame标志，因为已经为true
                 return IsoTpReturnCode.INPROGRESS;
@@ -222,8 +230,8 @@ namespace IsoTpLibrary
                 // 检查是否有数据需要发送
                 if (link.SendOffset >= link.SendSize)
                 {
-                    Console.WriteLine($"[ISO-TP] SendConsecutiveFrame: 所有数据已发送，SendOffset={link.SendOffset}, SendSize={link.SendSize}");
-                    // 所有数据已发送，立即重置发送状态
+                Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] SendConsecutiveFrame: 所有数据已发送，SendOffset={link.SendOffset}, SendSize={link.SendSize}");
+                // 所有数据已发送，立即重置发送状态
                     link.SendStatus = IsoTpSendStatus.Idle;
                     link.SendSize = 0;
                     link.SendOffset = 0;
@@ -239,25 +247,25 @@ namespace IsoTpLibrary
                     // 如果状态不是InProgress，检查是否所有数据已发送完成
                     if (link.SendOffset >= link.SendSize)
                     {
-                        Console.WriteLine($"[ISO-TP] SendConsecutiveFrame: 所有数据已发送完成，SendStatus={link.SendStatus}, SendOffset={link.SendOffset}, SendSize={link.SendSize}");
+                        Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] SendConsecutiveFrame: 所有数据已发送完成，SendStatus={link.SendStatus}, SendOffset={link.SendOffset}, SendSize={link.SendSize}");
                         return IsoTpReturnCode.OK;
                     }
                     else if (link.SendStatus == IsoTpSendStatus.Idle)
                     {
                         // 空闲状态，没有进行中的发送
-                        Console.WriteLine($"[ISO-TP] SendConsecutiveFrame: 发送状态为Idle，跳过发送，SendOffset={link.SendOffset}, SendSize={link.SendSize}");
+                        Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] SendConsecutiveFrame: 发送状态为Idle，跳过发送，SendOffset={link.SendOffset}, SendSize={link.SendSize}");
                         return IsoTpReturnCode.ERROR;
                     }
                     else if (link.SendStatus == IsoTpSendStatus.Error)
                     {
                         // 错误状态，需要外部处理
-                        Console.WriteLine($"[ISO-TP] SendConsecutiveFrame: 发送状态为Error，跳过发送，SendOffset={link.SendOffset}, SendSize={link.SendSize}");
+                        Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] SendConsecutiveFrame: 发送状态为Error，跳过发送，SendOffset={link.SendOffset}, SendSize={link.SendSize}");
                         return IsoTpReturnCode.ERROR;
                     }
                     else
                     {
                         // 其他未知状态
-                        Console.WriteLine($"[ISO-TP] SendConsecutiveFrame: 未知发送状态，跳过发送，SendStatus={link.SendStatus}, SendOffset={link.SendOffset}, SendSize={link.SendSize}");
+                        Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] SendConsecutiveFrame: 未知发送状态，跳过发送，SendStatus={link.SendStatus}, SendOffset={link.SendOffset}, SendSize={link.SendSize}");
                         return IsoTpReturnCode.ERROR;
                     }
                 }
@@ -265,7 +273,7 @@ namespace IsoTpLibrary
                 // 额外检查：确保有有效的数据要发送
                 if (link.SendSize == 0 || link.SendBuffer == null)
                 {
-                    Console.WriteLine($"[ISO-TP] SendConsecutiveFrame: 无效的发送数据，SendSize={link.SendSize}, SendBuffer={link.SendBuffer}");
+                    Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] SendConsecutiveFrame: 无效的发送数据，SendSize={link.SendSize}, SendBuffer={link.SendBuffer}");
                     return IsoTpReturnCode.ERROR;
                 }
                 
@@ -279,7 +287,7 @@ namespace IsoTpLibrary
                 if (snToUse == 0)
                 {
                     snToUse = 1;
-                    Console.WriteLine($"[ISO-TP] SendConsecutiveFrame: SN为0，修正为1");
+                    Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] SendConsecutiveFrame: SN为0，修正为1");
                 }
                 
                 // 设置连续帧的PCI字节：类型(0x2)在高4位，SN在低4位
@@ -296,22 +304,22 @@ namespace IsoTpLibrary
                 // 如果dataLength为0，说明没有数据需要发送
                 if (dataLength == 0)
                 {
-                    Console.WriteLine($"[ISO-TP] SendConsecutiveFrame: dataLength为0，没有数据需要发送");
+                    Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] SendConsecutiveFrame: dataLength为0，没有数据需要发送");
                     return IsoTpReturnCode.OK;
                 }
                 
-                Console.WriteLine($"[ISO-TP] DEBUG: 连续帧拷贝: SendOffset={link.SendOffset}, SendSize={link.SendSize}, dataLength={dataLength}, SN={snToUse}");
-                Console.WriteLine($"[ISO-TP] DEBUG: SendBuffer前16字节: {BitConverter.ToString(link.SendBuffer, 0, Math.Min(16, (int)link.SendSize))}");
+                //Console.WriteLine($"[ISO-TP] DEBUG: 连续帧拷贝: SendOffset={link.SendOffset}, SendSize={link.SendSize}, dataLength={dataLength}, SN={snToUse}");
+                //Console.WriteLine($"[ISO-TP] DEBUG: SendBuffer前16字节: {BitConverter.ToString(link.SendBuffer, 0, Math.Min(16, (int)link.SendSize))}");
                 
                 // 调试：打印要拷贝的数据范围
                 int startIdx = link.SendOffset;
                 int endIdx = Math.Min((int)link.SendOffset + (int)dataLength, (int)link.SendSize);
-                Console.WriteLine($"[ISO-TP] DEBUG: 拷贝范围: [{startIdx}-{endIdx-1}], 实际数据: {BitConverter.ToString(link.SendBuffer, startIdx, endIdx - startIdx)}");
+                //Console.WriteLine($"[ISO-TP] DEBUG: 拷贝范围: [{startIdx}-{endIdx-1}], 实际数据: {BitConverter.ToString(link.SendBuffer, startIdx, endIdx - startIdx)}");
                 
                 Array.Copy(link.SendBuffer, link.SendOffset, consecutiveFrame.Data, 0, dataLength);
                 
                 // 调试：打印拷贝后的数据
-                Console.WriteLine($"[ISO-TP] DEBUG: consecutiveFrame.Data拷贝后: {BitConverter.ToString(consecutiveFrame.Data)}");
+                //Console.WriteLine($"[ISO-TP] DEBUG: consecutiveFrame.Data拷贝后: {BitConverter.ToString(consecutiveFrame.Data)}");
                 
                 data.Elems = StructMapping.StructToBytes(consecutiveFrame);
                 
@@ -319,7 +327,7 @@ namespace IsoTpLibrary
                 byte expectedPciByte = (byte)(((byte)IsoTpPCIType.CONSECUTIVE_FRAME << 4) | (snToUse & 0x0F));
                 data.Elems[0] = expectedPciByte;
                 
-                Console.WriteLine($"[ISO-TP] 发送连续帧: ID=0x{link.SendArbitrationId:X}, 序号={snToUse}, 数据={BitConverter.ToString(data.Elems, 0, 8)}");
+                Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] 发送连续帧: ID=0x{link.SendArbitrationId:X}, 序号={snToUse}, 数据={BitConverter.ToString(data.Elems, 0, 8)}");
 
                 bool isSend = SendCan(link.SendArbitrationId, Channel, data.Elems);
 
@@ -340,7 +348,7 @@ namespace IsoTpLibrary
                         link.SendWtfCount = 0;
                         link.SendTimerSt = 0;  // 重置ST计时器
                         link.SendTimerBs = 0;  // 重置BS计时器
-                        Console.WriteLine($"[ISO-TP] 传输完成，发送状态已重置");
+                        Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] 传输完成，发送状态已重置");
                     }
                     else
                     {
@@ -353,13 +361,13 @@ namespace IsoTpLibrary
                             nextSn = 1;
                         }
                         link.SendSn = nextSn;
-                        Console.WriteLine($"[ISO-TP] SendConsecutiveFrame: 下一帧SN更新为{link.SendSn}");
+                        Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] SendConsecutiveFrame: 下一帧SN更新为{link.SendSn}");
                     }
-                    Console.WriteLine($"[ISO-TP] SendConsecutiveFrame: 发送成功，SendOffset更新为{link.SendOffset}");
+                    Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] SendConsecutiveFrame: 发送成功，SendOffset更新为{link.SendOffset}");
                 }
                 else
                 {
-                    Console.WriteLine($"[ISO-TP] SendConsecutiveFrame: SendCan返回false，发送失败");
+                    Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] SendConsecutiveFrame: SendCan返回false，发送失败");
                 }
                 
                 return isSend ? IsoTpReturnCode.OK : IsoTpReturnCode.ERROR;
@@ -368,7 +376,7 @@ namespace IsoTpLibrary
             {
                 // 确保标志被重置
                 _isSendingConsecutiveFrame = false;
-                Console.WriteLine($"[ISO-TP] SendConsecutiveFrame: 重置_isSendingConsecutiveFrame标志");
+                Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] SendConsecutiveFrame: 重置_isSendingConsecutiveFrame标志");
             }
         }
 
@@ -376,7 +384,7 @@ namespace IsoTpLibrary
         {
             if((singleFrame.SF_DL == 0) || (singleFrame.SF_DL > len - 1))
             {
-                Console.WriteLine("Single-frame length too small.");
+                Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] Single-frame length too small.");
                 return IsoTpReturnCode.LENGTH;
             }
             Array.Copy(singleFrame.Data, link.ReceiveBuffer,  singleFrame.SF_DL);
@@ -389,7 +397,7 @@ namespace IsoTpLibrary
             ushort payloadLength;
             if(len != 8)
             {
-                Console.WriteLine($"[ISO-TP] 首帧长度错误: {len}");
+                Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] 首帧长度错误: {len}");
                 return IsoTpReturnCode.LENGTH;
             }
             payloadLength = firstFrame.FF_DL_high;
@@ -397,12 +405,12 @@ namespace IsoTpLibrary
             
             if(payloadLength <= 7)
             {
-                Console.WriteLine($"[ISO-TP] 不应使用多帧传输: {payloadLength}");
+                Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] 不应使用多帧传输: {payloadLength}");
                 return IsoTpReturnCode.LENGTH;
             }
             if (payloadLength > link.ReceiveBufSize)
             {
-                Console.WriteLine($"[ISO-TP] 响应太大: {payloadLength} > {link.ReceiveBufSize}");
+                Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] 响应太大: {payloadLength} > {link.ReceiveBufSize}");
                 return IsoTpReturnCode.OVERFLOW;
             }
             Array.Copy(firstFrame.Data, link.ReceiveBuffer,  firstFrame.Data.Length);
@@ -416,37 +424,37 @@ namespace IsoTpLibrary
         {
             ushort remainingBytes;
             
-            Console.WriteLine($"[ISO-TP] DEBUG: ReceiveConsecutiveFrame: SN期望={link.ReceiveSn}, 收到={consecutiveFrame.SN}, len={len}");
-            Console.WriteLine($"[ISO-TP] DEBUG: consecutiveFrame.Data内容: {BitConverter.ToString(consecutiveFrame.Data)}");
-            Console.WriteLine($"[ISO-TP] DEBUG: ReceiveOffset={link.ReceiveOffset}, ReceiveSize={link.ReceiveSize}");
+            //Console.WriteLine($"[ISO-TP] DEBUG: ReceiveConsecutiveFrame: SN期望={link.ReceiveSn}, 收到={consecutiveFrame.SN}, len={len}");
+            //Console.WriteLine($"[ISO-TP] DEBUG: consecutiveFrame.Data内容: {BitConverter.ToString(consecutiveFrame.Data)}");
+            //Console.WriteLine($"[ISO-TP] DEBUG: ReceiveOffset={link.ReceiveOffset}, ReceiveSize={link.ReceiveSize}");
             
             if(link.ReceiveSn != consecutiveFrame.SN)
             {
-                Console.WriteLine($"[ISO-TP] SN不匹配: 期望={link.ReceiveSn}, 收到={consecutiveFrame.SN}");
+                Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] SN不匹配: 期望={link.ReceiveSn}, 收到={consecutiveFrame.SN}");
                 return IsoTpReturnCode.WRONG_SN;
             }
             
             remainingBytes = Convert.ToUInt16(link.ReceiveSize - link.ReceiveOffset);
-            Console.WriteLine($"[ISO-TP] DEBUG: remainingBytes计算: {link.ReceiveSize} - {link.ReceiveOffset} = {remainingBytes}");
+            //Console.WriteLine($"[ISO-TP] DEBUG: remainingBytes计算: {link.ReceiveSize} - {link.ReceiveOffset} = {remainingBytes}");
             
             if(remainingBytes > consecutiveFrame.Data.Length)
             {
                 remainingBytes = Convert.ToUInt16(consecutiveFrame.Data.Length);
-                Console.WriteLine($"[ISO-TP] DEBUG: 限制remainingBytes为Data长度: {remainingBytes}");
+                //Console.WriteLine($"[ISO-TP] DEBUG: 限制remainingBytes为Data长度: {remainingBytes}");
             }
             
             if(remainingBytes > len - 1)
             {
-                Console.WriteLine($"[ISO-TP] 连续帧太短: {remainingBytes} > {len-1}");
+                Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] 连续帧太短: {remainingBytes} > {len-1}");
                 return IsoTpReturnCode.LENGTH;
             }
             
-            Console.WriteLine($"[ISO-TP] DEBUG: 拷贝{remainingBytes}字节到ReceiveBuffer[{link.ReceiveOffset}]");
+            //Console.WriteLine($"[ISO-TP] DEBUG: 拷贝{remainingBytes}字节到ReceiveBuffer[{link.ReceiveOffset}]");
             Array.Copy(consecutiveFrame.Data, 0, link.ReceiveBuffer, link.ReceiveOffset, remainingBytes);
             link.ReceiveOffset += remainingBytes;
             
             // 调试：打印接收缓冲区当前内容
-            Console.WriteLine($"[ISO-TP] DEBUG: 拷贝后ReceiveBuffer前{Math.Min((int)link.ReceiveOffset, 20)}字节: {BitConverter.ToString(link.ReceiveBuffer, 0, Math.Min((int)link.ReceiveOffset, 20))}");
+            //Console.WriteLine($"[ISO-TP] DEBUG: 拷贝后ReceiveBuffer前{Math.Min((int)link.ReceiveOffset, 20)}字节: {BitConverter.ToString(link.ReceiveBuffer, 0, Math.Min((int)link.ReceiveOffset, 20))}");
             
             // 递增SN（为下一帧做准备）
             // ISO-TP标准：SN从1开始，递增到15后回绕到1
@@ -457,7 +465,7 @@ namespace IsoTpLibrary
                 nextSn = 1;
             }
             link.ReceiveSn = nextSn;
-            Console.WriteLine($"[ISO-TP] DEBUG: 下一期望SN={link.ReceiveSn}");
+            //Console.WriteLine($"[ISO-TP] DEBUG: 下一期望SN={link.ReceiveSn}");
             
             return IsoTpReturnCode.OK;
         }
@@ -486,14 +494,14 @@ namespace IsoTpLibrary
             }
             if(size > link.SendBufSize)
             {
-                Console.WriteLine($"[ISO-TP] 消息太大: {size} > {link.SendBufSize}");
+                Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] 消息太大: {size} > {link.SendBufSize}");
                 return IsoTpReturnCode.OVERFLOW;
             }
             // 检查是否有未完成的传输
             if(link.SendStatus == IsoTpSendStatus.InProgress || 
                (link.SendStatus == IsoTpSendStatus.Idle && link.SendSize > 0 && link.SendOffset < link.SendSize))
             {
-                Console.WriteLine($"[ISO-TP] 有未完成的传输");
+                Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] 有未完成的传输");
                 return IsoTpReturnCode.INPROGRESS;
             }
             link.SendSize = size;
@@ -697,7 +705,7 @@ namespace IsoTpLibrary
                             else
                             {
                                 // 如果没有待发送的数据，忽略CONTINUE流控帧
-                                Console.WriteLine($"[ISO-TP] 收到CONTINUE流控帧但没有待发送数据，忽略");
+                                Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] 收到CONTINUE流控帧但没有待发送数据，忽略");
                             }
                         }
                     }
@@ -794,7 +802,7 @@ namespace IsoTpLibrary
                         else
                         {
                             link.SendStatus = IsoTpSendStatus.Error;
-                            Console.WriteLine($"[ISO-TP] Poll: SendConsecutiveFrame返回错误，设置Error状态, ret={ret}");
+                            Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] Poll: SendConsecutiveFrame返回错误，设置Error状态, ret={ret}");
                         }
                     }
                     
@@ -803,7 +811,7 @@ namespace IsoTpLibrary
                     {
                         link.SendProtocolResult = IsoTpProtocolResult.TIMEOUT_BS;
                         link.SendStatus = IsoTpSendStatus.Error;
-                        Console.WriteLine($"[ISO-TP] BS超时");
+                        Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] BS超时");
                     }
                 }
                 else
@@ -818,7 +826,7 @@ namespace IsoTpLibrary
                     link.SendWtfCount = 0;
                     link.SendTimerSt = 0;
                     link.SendTimerBs = 0;
-                    Console.WriteLine($"[ISO-TP] Poll: 发送状态重置（无数据）");
+                    Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] Poll: 发送状态重置（无数据）");
                 }
             }
             
@@ -832,7 +840,7 @@ namespace IsoTpLibrary
                     {
                         link.ReceiveProtocolResult = IsoTpProtocolResult.TIMEOUT_CR;
                         link.ReceiveStatus = IsoTpReceiveStatus.Idle;
-                        Console.WriteLine($"[ISO-TP] 接收超时");
+                        Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] 接收超时");
                     }
                 }
                 else
@@ -844,7 +852,7 @@ namespace IsoTpLibrary
                     link.ReceiveSn = 0;
                     link.ReceiveBsCount = 0;
                     link.ReceiveTimerCr = 0;
-                    Console.WriteLine($"[ISO-TP] Poll: 接收状态重置（无数据）");
+                    Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] Poll: 接收状态重置（无数据）");
                 }
             }
         }
@@ -878,11 +886,11 @@ namespace IsoTpLibrary
 
         private void TrySendConsecutiveFrameImmediately()
         {
-            Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: 开始, SendStatus={link.SendStatus}, SendOffset={link.SendOffset}, SendSize={link.SendSize}, SendBsRemain={link.SendBsRemain}, SendStMin={link.SendStMin}, SendTimerBs={link.SendTimerBs}, SendTimerSt={link.SendTimerSt}");
+            //Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: 开始, SendStatus={link.SendStatus}, SendOffset={link.SendOffset}, SendSize={link.SendSize}, SendBsRemain={link.SendBsRemain}, SendStMin={link.SendStMin}, SendTimerBs={link.SendTimerBs}, SendTimerSt={link.SendTimerSt}");
             
             if(link.SendStatus != IsoTpSendStatus.InProgress)
             {
-                Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: 发送状态不是InProgress，跳过, SendStatus={link.SendStatus}");
+                Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] TrySendConsecutiveFrameImmediately: 发送状态不是InProgress，跳过, SendStatus={link.SendStatus}");
                 return;
             }
             
@@ -892,13 +900,13 @@ namespace IsoTpLibrary
             
             if(!condition1 || !condition2)
             {
-                Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: 发送条件不满足, condition1={condition1}, condition2={condition2}");
+                Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] TrySendConsecutiveFrameImmediately: 发送条件不满足, condition1={condition1}, condition2={condition2}");
                 return;
             }
             
-            Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: 满足发送条件，调用SendConsecutiveFrame, SendOffset={link.SendOffset}, SendSize={link.SendSize}, SendSn={link.SendSn}");
+            //Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: 满足发送条件，调用SendConsecutiveFrame, SendOffset={link.SendOffset}, SendSize={link.SendSize}, SendSn={link.SendSn}");
             var ret = SendConsecutiveFrame();
-            Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: SendConsecutiveFrame返回: {ret}, SendStatus={link.SendStatus}");
+            //Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: SendConsecutiveFrame返回: {ret}, SendStatus={link.SendStatus}");
             
             if(ret == IsoTpReturnCode.OK || ret == IsoTpReturnCode.INPROGRESS)
             {
@@ -913,15 +921,15 @@ namespace IsoTpLibrary
                     link.SendBsRemain -= 1;
                 }
                 
-                Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: 操作成功，计时器已更新, SendBsRemain={link.SendBsRemain}");
+                //Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: 操作成功，计时器已更新, SendBsRemain={link.SendBsRemain}");
             }
             else
             {
-                Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: 发送失败, ret={ret}");
+                Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] TrySendConsecutiveFrameImmediately: 发送失败, ret={ret}");
                 // 不设置Error状态，让Poll()方法处理
             }
             
-            Console.WriteLine($"[ISO-TP] TrySendConsecutiveFrameImmediately: 结束, SendStatus={link.SendStatus}, SendOffset={link.SendOffset}");
+            Console.WriteLine($"[ISO-TP] [{GetTimestamp()}] TrySendConsecutiveFrameImmediately: 结束, SendStatus={link.SendStatus}, SendOffset={link.SendOffset}");
         }
     }
 
