@@ -80,39 +80,76 @@ namespace IsoTpDemo
     }
 
     /// <summary>
-    /// ECU节点模拟
+    /// ECU节点模拟（单例模式）
     /// </summary>
     public class EcuNode
     {
+        private static readonly Lazy<EcuNode> _instance = new Lazy<EcuNode>(() => new EcuNode());
         private IsoTp isotp;
         private SimulatedCanBus canBus;
         private uint ecuCanId = 0x7E0;      // ECU接收ID
         private uint testerCanId = 0x7E8;   // ECU发送ID（诊断仪接收）
+        private bool _isInitialized = false;
+        private readonly object _lockObject = new object();
         
-        
-        public EcuNode(SimulatedCanBus bus)
-        {
-            canBus = bus;
-            isotp = new IsoTp();
-            
-            // 初始化发送缓冲区 - ECU发送ID为testerCanId (0x7E8)，接收ID为ecuCanId (0x7E0)
-            byte[] sendBuf = new byte[4096];
-            byte[] recvBuf = new byte[4096];
-            isotp.InitLink(testerCanId, ecuCanId, sendBuf, 4096, recvBuf, 4096);
-            
-            // 设置SendCan委托，通过CAN总线发送消息
-            isotp.SendCan = (uint id, uint channel, byte[] data) =>
-            {
-                // 所有帧都发送到指定的ID
-                canBus.Send(id, data, (byte)data.Length);
-                return true;
-            };
+        /// <summary>
+        /// 获取EcuNode单例实例
+        /// </summary>
+        public static EcuNode Instance => _instance.Value;
 
-            // 订阅ECU的CAN ID (0x7E0)
-            canBus.Subscribe(ecuCanId, OnCanMessageReceived);
-            
-            Console.WriteLine($"ECU节点已启动，接收ID: 0x{ecuCanId:X}，发送ID: 0x{testerCanId:X}");
+        /// <summary>
+        /// 私有构造函数，防止外部实例化
+        /// </summary>
+        private EcuNode()
+        {
+            isotp = new IsoTp();
         }
+
+        /// <summary>
+        /// 初始化ECU节点
+        /// </summary>
+        /// <param name="bus">模拟CAN总线实例</param>
+        public void Initialize(SimulatedCanBus bus)
+        {
+            if (_isInitialized)
+            {
+                if (GlobalVariables.enableECUDebug)
+                Console.WriteLine("[ECU] ECU节点已经初始化");
+                return;
+            }
+
+            lock (_lockObject)
+            {
+                if (_isInitialized)
+                    return;
+
+                canBus = bus;
+                
+                // 初始化发送缓冲区 - ECU发送ID为testerCanId (0x7E8)，接收ID为ecuCanId (0x7E0)
+                byte[] sendBuf = new byte[4096];
+                byte[] recvBuf = new byte[4096];
+                isotp.InitLink(testerCanId, ecuCanId, sendBuf, 4096, recvBuf, 4096);
+                
+                // 设置SendCan委托，通过CAN总线发送消息
+                isotp.SendCan = (uint id, uint channel, byte[] data) =>
+                {
+                    // 所有帧都发送到指定的ID
+                    canBus.Send(id, data, (byte)data.Length);
+                    return true;
+                };
+
+                // 订阅ECU的CAN ID (0x7E0)
+                canBus.Subscribe(ecuCanId, OnCanMessageReceived);
+                
+                _isInitialized = true;
+                Console.WriteLine($"ECU节点已启动，接收ID: 0x{ecuCanId:X}，发送ID: 0x{testerCanId:X}");
+            }
+        }
+
+        /// <summary>
+        /// 检查ECU节点是否已初始化
+        /// </summary>
+        public bool IsInitialized => _isInitialized;
 
         /// <summary>
         /// 处理接收到的CAN消息
@@ -310,6 +347,13 @@ namespace IsoTpDemo
         /// </summary>
         public void Run()
         {
+            if (!_isInitialized)
+            {
+                if (GlobalVariables.enableECUDebug)
+                Console.WriteLine("[ECU] 错误：ECU节点未初始化，无法运行");
+                return;
+            }
+            
             if (GlobalVariables.enableECUDebug)
             Console.WriteLine("[ECU] ECU节点正在运行...");
             while (!_stopRequested)
@@ -327,46 +371,98 @@ namespace IsoTpDemo
             _stopRequested = true;
         }
         
+        /// <summary>
+        /// 重置ECU节点（停止运行并清除状态）
+        /// </summary>
+        public void Reset()
+        {
+            Stop();
+            lock (_lockObject)
+            {
+                _stopRequested = false;
+                _isInitialized = false;
+                canBus = null;
+                // 注意：不重置isotp实例，因为可能被重用
+            }
+        }
+        
         private bool _stopRequested = false;
     }
 
     /// <summary>
-    /// 诊断仪节点模拟
+    /// 诊断仪节点模拟（单例模式）
     /// </summary>
     public class DiagnosticTester
     {
+        private static readonly Lazy<DiagnosticTester> _instance = new Lazy<DiagnosticTester>(() => new DiagnosticTester());
         private IsoTp isotp;
         private SimulatedCanBus canBus;
         private uint testerCanId = 0x7E0;   // 诊断仪发送ID（ECU接收）
         private uint ecuCanId = 0x7E8;      // 诊断仪接收ID（ECU发送）
 
         private List<byte[]> receivedMessages = new List<byte[]>();
+        private bool _isInitialized = false;
+        private readonly object _lockObject = new object();
 
-        public DiagnosticTester(SimulatedCanBus bus)
+        /// <summary>
+        /// 获取DiagnosticTester单例实例
+        /// </summary>
+        public static DiagnosticTester Instance => _instance.Value;
+
+        /// <summary>
+        /// 私有构造函数，防止外部实例化
+        /// </summary>
+        private DiagnosticTester()
         {
-            canBus = bus;
             isotp = new IsoTp();
-            
-            // 初始化发送缓冲区 - 诊断仪发送ID为testerCanId (0x7E0)，接收ID为ecuCanId (0x7E8)
-            byte[] sendBuf = new byte[4096];
-            byte[] recvBuf = new byte[4096];
-            isotp.InitLink(testerCanId, ecuCanId, sendBuf, 4096, recvBuf, 4096);
-            
-            // 设置SendCan委托，通过CAN总线发送消息
-            isotp.SendCan = (uint id, uint channel, byte[] data) =>
-            {
-                canBus.Send(id, data, (byte)data.Length);
-                return true;
-            };
-
-            // 订阅诊断仪的接收CAN ID (0x7E8) 用于接收ECU响应
-            canBus.Subscribe(ecuCanId, OnCanMessageReceived);
-            
-            // 订阅诊断仪的发送CAN ID (0x7E0) 用于接收ECU发送的流控帧
-            canBus.Subscribe(testerCanId, OnCanMessageReceived);
-            
-            Console.WriteLine($"诊断仪节点已启动，发送ID: 0x{testerCanId:X}，接收ID: 0x{ecuCanId:X}");
         }
+
+        /// <summary>
+        /// 初始化诊断仪节点
+        /// </summary>
+        /// <param name="bus">模拟CAN总线实例</param>
+        public void Initialize(SimulatedCanBus bus)
+        {
+            if (_isInitialized)
+            {
+                Console.WriteLine("[诊断仪] 诊断仪节点已经初始化");
+                return;
+            }
+
+            lock (_lockObject)
+            {
+                if (_isInitialized)
+                    return;
+
+                canBus = bus;
+                
+                // 初始化发送缓冲区 - 诊断仪发送ID为testerCanId (0x7E0)，接收ID为ecuCanId (0x7E8)
+                byte[] sendBuf = new byte[4096];
+                byte[] recvBuf = new byte[4096];
+                isotp.InitLink(testerCanId, ecuCanId, sendBuf, 4096, recvBuf, 4096);
+                
+                // 设置SendCan委托，通过CAN总线发送消息
+                isotp.SendCan = (uint id, uint channel, byte[] data) =>
+                {
+                    canBus.Send(id, data, (byte)data.Length);
+                    return true;
+                };
+
+                // 订阅诊断仪的接收CAN ID (0x7E8) 用于接收ECU响应
+                canBus.Subscribe(ecuCanId, OnCanMessageReceived);
+                
+                // 订阅诊断仪的发送CAN ID (0x7E0) 用于接收ECU发送的流控帧
+                canBus.Subscribe(testerCanId, OnCanMessageReceived);
+                
+                _isInitialized = true;
+                Console.WriteLine($"诊断仪节点已启动，发送ID: 0x{testerCanId:X}，接收ID: 0x{ecuCanId:X}");
+            }
+        }
+
+        /// <summary>
+        /// 检查诊断仪是否已初始化
+        /// </summary>
+        public bool IsInitialized => _isInitialized;
 
         /// <summary>
         /// 处理接收到的CAN消息
@@ -403,7 +499,10 @@ namespace IsoTpDemo
                 if (result == IsoTpReturnCode.OK && outSize > 0)
                 {
                     Console.WriteLine($"[诊断仪] 收到ISO-TP完整响应，长度={outSize}，内容={BitConverter.ToString(receivedData, 0, outSize)}");
-                    receivedMessages.Add(receivedData.Take(outSize).ToArray());
+                    lock (_lockObject)
+                    {
+                        receivedMessages.Add(receivedData.Take(outSize).ToArray());
+                    }
                 }
                 else if (result != IsoTpReturnCode.NO_DATA)
                 {
@@ -439,6 +538,12 @@ namespace IsoTpDemo
         /// </summary>
         public void SendDiagnosticRequest(byte[] request)
         {
+            if (!_isInitialized)
+            {
+                Console.WriteLine($"[诊断仪] 错误：诊断仪节点未初始化");
+                return;
+            }
+            
             Console.WriteLine($"[诊断仪] 发送诊断请求：{BitConverter.ToString(request)}，长度={request.Length}");
             var result = isotp.Send(request, (ushort)request.Length);
             Console.WriteLine($"[诊断仪] 发送结果：{result}");
@@ -449,7 +554,10 @@ namespace IsoTpDemo
         /// </summary>
         public List<byte[]> GetReceivedMessages()
         {
-            return receivedMessages;
+            lock (_lockObject)
+            {
+                return new List<byte[]>(receivedMessages);
+            }
         }
 
         /// <summary>
@@ -457,7 +565,10 @@ namespace IsoTpDemo
         /// </summary>
         public void ClearReceivedMessages()
         {
-            receivedMessages.Clear();
+            lock (_lockObject)
+            {
+                receivedMessages.Clear();
+            }
         }
 
         /// <summary>
@@ -465,6 +576,12 @@ namespace IsoTpDemo
         /// </summary>
         public void Run()
         {
+            if (!_isInitialized)
+            {
+                Console.WriteLine($"[诊断仪] 错误：诊断仪节点未初始化，无法运行");
+                return;
+            }
+            
             Console.WriteLine("[诊断仪] 诊断仪节点正在运行...");
             while (!_stopRequested)
             {
@@ -479,6 +596,22 @@ namespace IsoTpDemo
         public void Stop()
         {
             _stopRequested = true;
+        }
+        
+        /// <summary>
+        /// 重置诊断仪节点（停止运行并清除状态）
+        /// </summary>
+        public void Reset()
+        {
+            Stop();
+            lock (_lockObject)
+            {
+                _stopRequested = false;
+                _isInitialized = false;
+                receivedMessages.Clear();
+                canBus = null;
+                // 注意：不重置isotp实例，因为可能被重用
+            }
         }
         
         private bool _stopRequested = false;
@@ -547,11 +680,13 @@ namespace IsoTpDemo
             // 创建模拟CAN总线
             var canBus = new SimulatedCanBus();
 
-            // 创建ECU节点
-            var ecuNode = new EcuNode(canBus);
+            // 使用单例模式初始化ECU节点
+            var ecuNode = EcuNode.Instance;
+            ecuNode.Initialize(canBus);
 
-            // 创建诊断仪节点
-            var tester = new DiagnosticTester(canBus);
+            // 使用单例模式初始化诊断仪节点
+            var tester = DiagnosticTester.Instance;
+            tester.Initialize(canBus);
 
             // 启动ECU节点线程
             Thread ecuThread = new Thread(() =>
@@ -620,9 +755,9 @@ namespace IsoTpDemo
 
             // 保持程序运行
             Console.WriteLine("\n=== 测试完成 ===");
-            Console.WriteLine("按Enter键退出程序...");
-            Console.ReadLine();
-
+            //Console.WriteLine("按Enter键退出程序...");
+            //Console.ReadLine();
+            Thread.Sleep(1000);
             // 优雅地停止线程
             ecuNode.Stop();
             tester.Stop();
